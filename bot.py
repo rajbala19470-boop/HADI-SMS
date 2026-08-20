@@ -189,10 +189,20 @@ def init_db():
     conn.commit()
     conn.close()
 
-def is_duplicate(msg_id):
+# ================= NEW DUPLICATE CHECK (1 SECOND) =================
+def is_duplicate(number, otp, timestamp):
+    """
+    চেক করে যে এই number, otp এবং timestamp-এর থেকে ১ সেকেন্ডের মধ্যে
+    আগে থেকে কোনো রেকর্ড আছে কিনা।
+    """
     conn = get_db()
     c = conn.cursor()
-    c.execute("SELECT id FROM messages WHERE id=?", (msg_id,))
+    c.execute("""
+        SELECT 1 FROM messages 
+        WHERE number=? AND otp=? 
+        AND ABS(strftime('%s', timestamp) - strftime('%s', ?)) < 1
+        LIMIT 1
+    """, (number, otp, timestamp))
     exists = c.fetchone() is not None
     conn.close()
     return exists
@@ -364,11 +374,9 @@ def detect_service_from_sms(msg, cli=""):
                 return srv
     return "UNKNOWN"
 
-# ================= API CALL =================
+# ================= API CALL (শুধু token & records) =================
 async def fetch_otp_from_api():
-    dt1 = (datetime.now() - timedelta(days=7)).strftime("%Y-%m-%d %H:%M:%S")
-    dt2 = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    params = {"token": API_TOKEN, "dt1": dt1, "dt2": dt2, "records": 200}
+    params = {"token": API_TOKEN, "records": 100}
     try:
         async with aiohttp.ClientSession() as session:
             async with session.get(API_URL, params=params, timeout=30) as response:
@@ -401,9 +409,12 @@ async def monitor_loop():
                             continue
                         service = detect_service_from_sms(message, cli)
                         country, country_code = get_country_from_number(number)
-                        msg_id = f"{timestamp}_{number}_{otp}"
-                        if is_duplicate(msg_id):
+                        
+                        # ===== NEW DUPLICATE CHECK =====
+                        if is_duplicate(number, otp, timestamp):
                             continue
+                        
+                        msg_id = f"{timestamp}_{number}_{otp}"
                         save_message(msg_id, number, otp, service, country, country_code, timestamp, message, payout)
                         new_count += 1
                         print(f"💾 NEW OTP: {otp} | {service} | {number}")
@@ -765,7 +776,6 @@ async def main_async():
     
     app = Application.builder().token(BOT_TOKEN).build()
     
-    # Commands
     app.add_handler(CommandHandler("start", start_command))
     app.add_handler(CommandHandler("panel", panel_command))
     app.add_handler(CommandHandler("stats", stats_command))
@@ -774,8 +784,6 @@ async def main_async():
     app.add_handler(CommandHandler("tokeninfo", tokeninfo_command))
     app.add_handler(CommandHandler("removetoken", removetoken_command))
     app.add_handler(CommandHandler("enabletoken", enabletoken_command))
-    
-    # Callback
     app.add_handler(CallbackQueryHandler(button_callback))
     
     print("🚀 Bot Started!")
