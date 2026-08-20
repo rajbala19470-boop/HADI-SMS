@@ -189,12 +189,7 @@ def init_db():
     conn.commit()
     conn.close()
 
-# ================= NEW DUPLICATE CHECK (1 SECOND) =================
 def is_duplicate(number, otp, timestamp):
-    """
-    চেক করে যে এই number, otp এবং timestamp-এর থেকে ১ সেকেন্ডের মধ্যে
-    আগে থেকে কোনো রেকর্ড আছে কিনা।
-    """
     conn = get_db()
     c = conn.cursor()
     c.execute("""
@@ -302,8 +297,11 @@ def extract_otp_from_sms(sms_text):
     if not sms_text:
         return None
     text = ' '.join(sms_text.split())
+    
     patterns = [
-        (r'#(\d{4,8})\b', None),
+        (r'#\s*([A-Z0-9]{4,10})\b', None),
+        (r'\b([A-Z0-9]{4,10})\b', None),
+        (r'#\s*(\d{4,8})\b', None),
         (r'(?:code|otp|pin|verification|auth|security code|one[- ]time|password)\s*(?:is\s*)?[:;.]?\s*#?\s*(\d{4,8})', None),
         (r'\b(\d{4,8})\b', None),
         (r'(\d{3})[-—\s](\d{3})', 6),
@@ -313,6 +311,7 @@ def extract_otp_from_sms(sms_text):
         (r'(\d{4})[-—\s](\d{4})', 8),
         (r'[\(\[]\s*(\d{4,8})\s*[\)\]]', None),
     ]
+    
     for pattern, expected_len in patterns:
         match = re.search(pattern, text, re.I)
         if match:
@@ -322,13 +321,13 @@ def extract_otp_from_sms(sms_text):
                     return digits
             else:
                 if len(match.groups()) > 1:
-                    digits = ''.join(match.groups())
-                    if digits.isdigit():
-                        return digits
+                    code = ''.join(match.groups())
+                    if code.isalnum():
+                        return code
                 else:
-                    digits = match.group(1) if match.groups() else match.group(0)
-                    if digits.isdigit():
-                        return digits
+                    code = match.group(1) if match.groups() else match.group(0)
+                    if code.isalnum():
+                        return code
     return None
 
 def detect_service_from_sms(msg, cli=""):
@@ -374,7 +373,7 @@ def detect_service_from_sms(msg, cli=""):
                 return srv
     return "UNKNOWN"
 
-# ================= API CALL (শুধু token & records) =================
+# ================= API CALL =================
 async def fetch_otp_from_api():
     params = {"token": API_TOKEN, "records": 100}
     try:
@@ -388,7 +387,7 @@ async def fetch_otp_from_api():
     except:
         return []
 
-# ================= MONITOR LOOP =================
+# ================= MONITOR LOOP (UPDATED) =================
 async def monitor_loop():
     while True:
         try:
@@ -402,15 +401,18 @@ async def monitor_loop():
                         cli = item.get("cli", "")
                         message = item.get("message", "")
                         payout = item.get("payout", "")
+                        
                         if not number or not message:
                             continue
+                        
+                        # 🔥 OTP এক্সট্র্যাক্ট করুন, না পেলে "N/A"
                         otp = extract_otp_from_sms(message)
                         if not otp:
-                            continue
+                            otp = "N/A"
+                        
                         service = detect_service_from_sms(message, cli)
                         country, country_code = get_country_from_number(number)
                         
-                        # ===== NEW DUPLICATE CHECK =====
                         if is_duplicate(number, otp, timestamp):
                             continue
                         
