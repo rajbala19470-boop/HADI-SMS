@@ -292,42 +292,76 @@ def get_inactive_count():
     c.execute("SELECT COUNT(*) FROM api_tokens WHERE is_active=0 OR expires_at <= datetime('now')")
     return c.fetchone()[0]
 
-# ================= OTP EXTRACTION =================
+# ================= OTP EXTRACTION (FULLY UPDATED) =================
 def extract_otp_from_sms(sms_text):
     if not sms_text:
         return None
+    
     text = ' '.join(sms_text.split())
     
-    patterns = [
-        (r'#\s*([A-Z0-9]{4,10})\b', None),
-        (r'\b([A-Z0-9]{4,10})\b', None),
-        (r'#\s*(\d{4,8})\b', None),
-        (r'(?:code|otp|pin|verification|auth|security code|one[- ]time|password)\s*(?:is\s*)?[:;.]?\s*#?\s*(\d{4,8})', None),
-        (r'\b(\d{4,8})\b', None),
-        (r'(\d{3})[-—\s](\d{3})', 6),
-        (r'(\d{2})[-—\s](\d{3})', 5),
-        (r'(\d{3})[-—\s](\d{2})', 5),
-        (r'(\d{3})[-—\s](\d{2})[-—\s](\d{2})', 7),
-        (r'(\d{4})[-—\s](\d{4})', 8),
-        (r'[\(\[]\s*(\d{4,8})\s*[\)\]]', None),
-    ]
+    # ১. স্পেস-সহ ডিজিট OTP (হ্যাশট্যাগের পর)
+    match = re.search(r'#\s*(\d{3})\s+(\d{3})', text)
+    if match:
+        return match.group(1) + match.group(2)
     
-    for pattern, expected_len in patterns:
-        match = re.search(pattern, text, re.I)
-        if match:
-            if expected_len:
-                digits = ''.join(match.groups())
-                if len(digits) == expected_len and digits.isdigit():
-                    return digits
-            else:
-                if len(match.groups()) > 1:
-                    code = ''.join(match.groups())
-                    if code.isalnum():
-                        return code
-                else:
-                    code = match.group(1) if match.groups() else match.group(0)
-                    if code.isalnum():
-                        return code
+    match = re.search(r'#\s*(\d{2})\s+(\d{3})', text)
+    if match:
+        return match.group(1) + match.group(2)
+    
+    match = re.search(r'#\s*(\d{3})\s+(\d{2})', text)
+    if match:
+        return match.group(1) + match.group(2)
+    
+    match = re.search(r'#\s*(\d{4})\s+(\d{4})', text)
+    if match:
+        return match.group(1) + match.group(2)
+    
+    # ২. আলফানিউমেরিক OTP (হ্যাশট্যাগের পর)
+    match = re.search(r'#\s*([A-Z0-9]{4,10})\b', text, re.I)
+    if match:
+        return match.group(1)
+    
+    # ৩. ডিজিট OTP (হ্যাশট্যাগের পর, স্পেস ছাড়া)
+    match = re.search(r'#\s*(\d{4,8})\b', text)
+    if match:
+        return match.group(1)
+    
+    # ৪. "code/otp" ইত্যাদির পর
+    match = re.search(r'(?:code|otp|pin|verification|auth|security code|one[- ]time|password)\s*(?:is\s*)?[:;.]?\s*#?\s*(\d{4,8})', text, re.I)
+    if match:
+        return match.group(1)
+    
+    # ৫. সরাসরি ডিজিট (শব্দের মধ্যে)
+    match = re.search(r'\b(\d{4,8})\b', text)
+    if match:
+        return match.group(1)
+    
+    # ৬. আলফানিউমেরিক (সরাসরি)
+    match = re.search(r'\b([A-Z0-9]{4,10})\b', text, re.I)
+    if match:
+        return match.group(1)
+    
+    # ৭. ড্যাশ বা স্পেস-সহ ডিজিট (বিভিন্ন ফরম্যাট)
+    match = re.search(r'(\d{3})[-—\s](\d{3})', text)
+    if match:
+        return match.group(1) + match.group(2)
+    
+    match = re.search(r'(\d{2})[-—\s](\d{3})', text)
+    if match:
+        return match.group(1) + match.group(2)
+    
+    match = re.search(r'(\d{3})[-—\s](\d{2})', text)
+    if match:
+        return match.group(1) + match.group(2)
+    
+    match = re.search(r'(\d{4})[-—\s](\d{4})', text)
+    if match:
+        return match.group(1) + match.group(2)
+    
+    match = re.search(r'[\(\[]\s*(\d{4,8})\s*[\)\]]', text)
+    if match:
+        return match.group(1)
+    
     return None
 
 def detect_service_from_sms(msg, cli=""):
@@ -387,7 +421,7 @@ async def fetch_otp_from_api():
     except:
         return []
 
-# ================= MONITOR LOOP (UPDATED) =================
+# ================= MONITOR LOOP =================
 async def monitor_loop():
     while True:
         try:
@@ -405,7 +439,6 @@ async def monitor_loop():
                         if not number or not message:
                             continue
                         
-                        # 🔥 OTP এক্সট্র্যাক্ট করুন, না পেলে "N/A"
                         otp = extract_otp_from_sms(message)
                         if not otp:
                             otp = "N/A"
